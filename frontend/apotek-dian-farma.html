@@ -309,6 +309,7 @@ td.r,th.r{text-align:right}td.c,th.c{text-align:center}
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
 </svg>
 
+<script src="proses-pesanan.js"></script>
 <script>
 /* =====================================================================
    Apotek Dian Farma — prototipe front-end (data demo, tersimpan di browser)
@@ -1421,11 +1422,19 @@ async function api(p,opt={}){
   return j}
 function setSync(st){const e=$('#syncSt');if(!e)return;const M={demo:['Mode demo','#7d8aa5','Data hanya tersimpan di browser ini. Jalankan server agar tersambung ke toko online.'],ok:['Tersinkron','#16a34a','Data tersimpan di server'],saving:['Menyimpan…','#1d5fe0',''],err:['Gagal sinkron','#e0353b','Server tidak terjangkau, akan dicoba lagi']};
   e.innerHTML=`<span style="width:8px;height:8px;border-radius:50%;background:${M[st][1]};display:inline-block"></span><span class="st-t">${M[st][0]}</span>`;e.style.color=M[st][1];e.title=M[st][2]}
-function queueSync(){if(!SRV.on||!SRV.token)return;clearTimeout(SRV.t);setSync('saving');SRV.t=setTimeout(pushState,700)}
+function queueSync(){if(!SRV.on||!SRV.token)return;SRV.dirty=true;clearTimeout(SRV.t);setSync('saving');SRV.t=setTimeout(pushState,700)}
 async function pushState(){if(SRV.busy){SRV.again=true;return}SRV.busy=true;
-  try{const j=await api('/api/state',{method:'PUT',body:{rev:SRV.rev,data:D}});SRV.rev=j.rev;setSync('ok')}
-  catch(e){if(e.status===409){toast('Data diubah dari perangkat lain — memuat data terbaru','warn');try{await loadState()}catch(_){}}else if(e.status!==401){setSync('err');clearTimeout(SRV.t);SRV.t=setTimeout(pushState,10000)}}
+  try{SRV.dirty=false;const j=await api('/api/state',{method:'PUT',body:{rev:SRV.rev,data:D}});SRV.rev=j.rev;setSync('ok')}
+  catch(e){if(e.status===409){if(await rebaseServer()){SRV.again=true}else{toast('Data diubah dari perangkat lain — memuat data terbaru','warn');try{await loadState()}catch(_){}}}else if(e.status!==401){SRV.dirty=true;setSync('err');clearTimeout(SRV.t);SRV.t=setTimeout(pushState,10000)}}
   finally{SRV.busy=false;if(SRV.again){SRV.again=false;pushState()}}}
+// Server bisa memproses pesanan online sendiri (Kantor AI). Setiap perubahan itu tercatat di srvLog;
+// bila semua perubahan sejak versi lokal ada di srvLog, terapkan juga ke data lokal lalu kirim ulang.
+async function rebaseServer(){try{if(!window.ProsesPesanan)return false;const j=await api('/api/state');const L=(j.data&&j.data.srvLog)||[],perlu=[];
+    for(let r=SRV.rev+1;r<=j.rev;r++){const x=L.find(l=>l.rev===r);if(!x)return false;perlu.push(x)}
+    for(const x of perlu){if(D.sales.some(s=>s.online===x.kode))continue;const o=(await api('/api/admin/orders/'+encodeURIComponent(x.kode))).data;
+      ProsesPesanan.prosesPesanan(D,o,{tgl:x.tgl,waktu:x.waktu,salesman:x.salesman,oleh:x.oleh,no:x.no,paksa:true})}
+    D.srvLog=L;SRV.rev=j.rev;try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}if(perlu.length)toast(perlu.length+' pesanan online diproses otomatis');return true}
+  catch(e){return false}}
 async function loadState(){const j=await api('/api/state');SRV.rev=j.rev;
   if(!j.data){const k=await api('/api/state',{method:'PUT',body:{rev:SRV.rev,data:D}});SRV.rev=k.rev;toast('Data awal diunggah ke server')}
   else{D=j.data;migrate();try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}}
@@ -1450,7 +1459,7 @@ async function srvInit(){
   try{const r=await fetch('/api/health');const j=await r.json();if(j.app!=='dianfarma')throw 0}catch(e){setSync('demo');return}
   SRV.on=true;if(SRV.token){try{await loadState();pollOrders();return}catch(e){if(!$('#loginBox')||$('#loginBox').style.display==='none')showLogin()}return}showLogin()}
 async function pollOrders(){clearTimeout(SRV.pt);if(!SRV.on||!SRV.token)return;
-  try{const j=await api('/api/admin/orders');SRV.orders=j.items;const baru=j.items.filter(o=>o.status==='baru');
+  try{const j=await api('/api/admin/orders');SRV.orders=j.items;if(j.rev>SRV.rev&&!SRV.dirty&&!SRV.busy&&!$('#mbg').classList.contains('show'))await loadState();const baru=j.items.filter(o=>o.status==='baru');
     if(SRV.seen&&baru.some(o=>!SRV.seen.has(o.kode)))toast('Ada pesanan online baru!');SRV.seen=new Set(baru.map(o=>o.kode));SRV.newCount=baru.length;
     if(PAGE==='toko'&&(T.toko||'Pesanan')==='Pesanan'&&!$('#mbg').classList.contains('show'))render();else updateChrome()}catch(e){}
   SRV.pt=setTimeout(pollOrders,20000)}
@@ -1534,23 +1543,11 @@ function odPrev(dpp){const sl=slsBy($('#od_sales').value);$('#od_kom').textConte
 async function orderStatus(kode,st,ket){try{await api('/api/admin/orders/'+encodeURIComponent(kode),{method:'PATCH',body:{status:st,ket:ket||''}});closeModal();toast('Status pesanan diperbarui');log(`Pesanan online ${kode}: ${st}`);save();await pollOrders()}catch(e){toast(e.message,'err');if(e.status===409){closeModal();pollOrders()}}}
 async function orderProses(kode){const o=window._ord;if(!o||o.kode!==kode)return;const sl=$('#od_sales')?slsBy($('#od_sales').value):null;
   for(const i of o.items){const ob=obatBy(i.id);if(!ob||ob.stok<i.qty*i.isi)return toast(`Stok ${i.nama} tidak cukup`,'warn')}
-  const no='PJ-'+today().replace(/-/g,'')+'-'+String(D.seq.pj+1).padStart(4,'0');
-  try{await api('/api/admin/orders/'+encodeURIComponent(kode),{method:'PATCH',body:{status:'diproses',saleNo:no,ket:'Pesanan diproses'}})}catch(e){toast(e.message,'err');closeModal();return pollOrders()}
-  D.seq.pj++;
-  let p=D.pelanggan.find(x=>x.nama!=='Pelanggan Umum'&&normTelp(x.telp)===normTelp(o.telp));
-  if(!p){p={id:Date.now(),nama:o.nama,kategori:'Umum',diskonOff:0,telp:o.telp,alamat:o.alamat||'-',npwp:''};D.pelanggan.push(p)}
-  const r=+o.ppn||0,net=o.subtotal-o.diskon,pj=r?Math.round(net*r/(100+r)):0,tot=net+o.ongkir,cod=o.bayar==='cod',dpp=net-pj;
-  const off=p.diskonOff?Math.round(dpp*p.diskonOff/100):0,kom=sl?Math.round(dpp*sl.komisi/100):0;
-  const items=o.items.map(i=>({id:i.id,nama:i.nama,qty:i.qty,isi:i.isi,unit:i.unit,harga:i.harga}));
-  const hpp=sumBy(items,i=>i.qty*i.isi*(obatBy(i.id).beli||0));
-  items.forEach(i=>{const n=i.qty*i.isi;obatBy(i.id).stok-=n;addMutasi(i.id,'Penjualan Online',no,0,n)});
-  D.sales.push({no,tgl:today(),pelanggan:p.nama,items,subtotal:o.subtotal,diskon:o.diskon,kategori:o.kategori||'Umum',diskonPct:o.diskonPct||0,pajak:pj,ppnMode:r?'include':'none',ppnRate:r,total:net,hpp,metode:o.bayarLabel+' (online)',bayar:tot,trx:1,online:o.kode,ongkir:o.ongkir,salesman:sl?sl.nama:'',komisi:kom,diskonOff:off});
-  if(off)D.bonus.push({tgl:today(),pelanggan:p.nama,ref:no,jenis:'Bonus off faktur (online '+o.kode+')',dasar:dpp,persen:p.diskonOff,jumlah:off});
-  if(kom)D.komisi.push({tgl:today(),salesman:sl.nama,ref:no,jenis:'Komisi penjualan online',dasar:dpp,jumlah:kom});
-  if(cod)D.piutang.push({pihak:p.nama,ref:o.kode,jumlah:tot,jt:iso(new Date(Date.now()+3*864e5)),status:'Belum Lunas'});
-  else D.kas.push({tgl:today(),uraian:'Penjualan online '+o.kode,jenis:'Pemasukan',akun:'Bank BCA',jumlah:tot});
-  jurnal('Penjualan online '+o.kode,[cod?['113','Piutang Usaha',tot,0]:['112','Bank BCA',tot,0],['412','Pendapatan Penjualan',0,net-pj],['213','PPN Keluaran',0,pj],['413','Pendapatan Ongkir',0,o.ongkir],['511','HPP',hpp,0],['121','Persediaan',0,hpp],['613','Beban Diskon Off Faktur',off,0],['214','Utang Bonus Pelanggan',0,off],['612','Beban Komisi Salesman',kom,0],['215','Utang Komisi Salesman',0,kom]].filter(l=>l[2]||l[3]));
-  log('Proses pesanan online '+o.kode+' → '+no);save();closeModal();toast('Pesanan diproses · stok dipotong · '+no);await pollOrders()}
+  // kirim dulu perubahan lokal yang tertunda, lalu server memproses pesanan (stok, penjualan, jurnal) dan data dimuat ulang
+  clearTimeout(SRV.t);while(SRV.busy)await new Promise(r=>setTimeout(r,100));if(SRV.dirty)await pushState();
+  let j;try{j=await api('/api/admin/orders/'+encodeURIComponent(kode)+'/proses',{method:'POST',body:{salesman:sl?sl.nama:''}})}catch(e){toast(e.message,'err');closeModal();return pollOrders()}
+  try{await loadState()}catch(e){}
+  closeModal();toast('Pesanan diproses · stok dipotong · '+j.no);await pollOrders()}
 async function orderSelesai(kode){const o=window._ord;
   try{await api('/api/admin/orders/'+encodeURIComponent(kode),{method:'PATCH',body:{status:'selesai',ket:o&&o.bayar==='cod'?'Uang diterima':''}})}catch(e){toast(e.message,'err');if(e.status===409){closeModal();pollOrders()}return}
   if(o&&o.bayar==='cod'){const i=D.piutang.findIndex(h=>h.ref===kode&&h.status!=='Lunas');if(i>=0)lunasi('piutang',i)}

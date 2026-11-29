@@ -215,6 +215,36 @@ function akunData(row) {
 }
 const BAYAR_LABEL = { transfer: 'Transfer Bank', qris: 'QRIS', cod: 'Bayar di Tempat' };
 const STATUS_NEXT = { baru: ['diproses', 'dibatalkan'], diproses: ['dikirim', 'siap', 'selesai'], dikirim: ['selesai'], siap: ['selesai'], selesai: [], dibatalkan: [] };
+/* ---------- Proses pesanan di server (dipakai Kantor AI & tombol Proses di aplikasi) ---------- */
+let PP = null;
+try { PP = require(path.join(FRONT, 'proses-pesanan.js')); } catch (e) { console.error('proses-pesanan.js tidak terbaca:', e.message); }
+// tanggal lokal apotek (WIB), bukan UTC kontainer
+const tglLokal = () => new Date(Date.now() + (+(process.env.TZ_OFFSET_JAM || 7)) * 3600e3).toISOString().slice(0, 10);
+function prosesServer(kode, opt) {
+  if (!PP) throw Object.assign(new Error('Fitur proses server belum tersedia'), { kode: 503 });
+  const row = db.prepare('SELECT * FROM orders WHERE kode=?').get(kode);
+  if (!row) throw Object.assign(new Error('Pesanan tidak ditemukan'), { kode: 404 });
+  if (row.status !== 'baru') throw Object.assign(new Error(`Status pesanan sudah "${row.status}"`), { kode: 409, status: row.status });
+  const cur = getState();
+  if (!cur.data) throw Object.assign(new Error('Data aplikasi belum ada'), { kode: 503 });
+  const o = JSON.parse(row.data), D = JSON.parse(JSON.stringify(cur.data)), waktu = now();
+  const ini = { tgl: tglLokal(), waktu, salesman: str(opt.salesman, 80) || '', oleh: str(opt.oleh, 40) || 'admin' };
+  const r = PP.prosesPesanan(D, o, ini); // melempar error jika stok tidak cukup
+  const rev = cur.rev + 1;
+  // catatan perubahan dari server: aplikasi yang sedang terbuka memakainya untuk menerapkan ulang tanpa kehilangan input lokal
+  D.srvLog = [...(Array.isArray(D.srvLog) ? D.srvLog : []).slice(-49), { rev, kode, no: r.no, ...ini }];
+  o.saleNo = r.no;
+  o.riwayat.push({ t: waktu, status: 'diproses', ket: opt.ket ? str(opt.ket, 300) : 'Pesanan diproses', oleh: ini.oleh });
+  db.exec('BEGIN');
+  try {
+    kvSet('state', JSON.stringify(D), rev);
+    db.prepare('UPDATE orders SET status=?, data=?, updated_at=? WHERE kode=?').run('diproses', JSON.stringify(o), waktu, kode);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  STATE = { rev, data: D };
+  return { no: r.no, rev };
+}
+
 function newKode() {
   const d = new Date(), A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let r = ''; for (const b of crypto.randomBytes(5)) r += A[b % A.length];
@@ -456,7 +486,13 @@ async function api(req, res, url) {
   }
   if (p === '/api/admin/orders' && m === 'GET') {
     const rows = db.prepare('SELECT kode,created_at,updated_at,status,telp,data,(resep IS NOT NULL) AS r,(bukti IS NOT NULL) AS bk FROM orders ORDER BY created_at DESC LIMIT 500').all();
-    return send(res, 200, { success: true, items: rows.map(r => ({ ...JSON.parse(r.data), status: r.status, created_at: r.created_at, updated_at: r.updated_at, adaResep: !!r.r, adaBukti: !!r.bk })) });
+    return send(res, 200, { success: true, rev: getState().rev, items: rows.map(r => ({ ...JSON.parse(r.data), status: r.status, created_at: r.created_at, updated_at: r.updated_at, adaResep: !!r.r, adaBukti: !!r.bk })) });
+  }
+  mm = p.match(/^\/api\/admin\/orders\/([A-Z0-9-]{6,20})\/proses$/);
+  if (mm && m === 'POST') {
+    const b = await readBody(req, 4e3);
+    try { return send(res, 200, { success: true, ...prosesServer(mm[1], { salesman: b.salesman, ket: b.ket, oleh: auth.u }) }); }
+    catch (e) { return send(res, e.kode || 400, { success: false, message: e.message, status: e.status }); }
   }
   mm = p.match(/^\/api\/admin\/orders\/([A-Z0-9-]{6,20})$/);
   if (mm && m === 'GET') {
