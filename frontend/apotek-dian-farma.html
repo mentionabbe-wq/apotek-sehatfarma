@@ -415,6 +415,7 @@ try{D=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!D||!D.obat)D=seed();
 function migrate(){
 D.config={...CFG0(),...D.config};D.seq.sp=D.seq.sp||D.sp.length;
+D.kandungan=D.kandungan||{}; // ingatan kandungan/zat aktif per nama obat untuk SP
 D.obat.forEach(o=>{if(o.isi===undefined){const b=BES[o.nama];o.satuanBesar=b?b[0]:'';o.isi=b?b[1]:1;o.jualBesar=0}});
 D.obat.forEach(o=>{if(o.hargaMode===undefined){o.hargaMode='manual';o.margin=o.beli?Math.round((o.jual/o.beli-1)*1000)/10:0}});
 ['Box','Dus','Pak'].forEach(x=>{if(!D.satuan.includes(x))D.satuan.push(x)});
@@ -725,13 +726,18 @@ function spModal(){
    <button class="btn btn-o btn-sm" style="margin-top:10px" onclick="SPD.items.push({nama:'',jumlah:1,satuan:''});spModal()">${ic('plus')}Tambah baris</button>`,
    `<button class="btn btn-g" onclick="closeModal()">Batal</button><button class="btn btn-o" onclick="spSave(false)">${ic('save')}Simpan</button><button class="btn btn-p" onclick="spSave(true)">${ic('print')}Simpan &amp; Cetak</button>`,820);
 }
-function spPick(k,v){const it=SPD.items[k];it.nama=v.trim();const o=D.obat.find(o=>o.nama.toLowerCase()===it.nama.toLowerCase());it.id=o?o.id:undefined;if(o){it.satuan=punya2(o)?`${o.satuanBesar.toUpperCase()} (${o.isi} ${o.satuan.toUpperCase()})`:o.satuan.toUpperCase();const e=$('#sat'+k);if(e)e.value=it.satuan}}
+function spPick(k,v){const it=SPD.items[k];it.nama=v.trim();const o=D.obat.find(o=>o.nama.toLowerCase()===it.nama.toLowerCase());it.id=o?o.id:undefined;if(o){it.satuan=punya2(o)?`${o.satuanBesar.toUpperCase()} (${o.isi} ${o.satuan.toUpperCase()})`:o.satuan.toUpperCase();const e=$('#sat'+k);if(e)e.value=it.satuan}
+  // Panggil otomatis kandungan yang pernah disimpan untuk obat ini
+  const kkey=it.nama.toLowerCase();
+  if(!it.kandungan && D.kandungan && D.kandungan[kkey]){it.kandungan=D.kandungan[kkey];if(spPerluKandungan(SPD.jenis))spModal()}}
 function spTb(k,el){const e=$('#tb'+k);if(e)e.textContent=terbilang(el.value)}
 function spSave(cetak){
   const d=SPD,items=d.items.filter(x=>x.nama);
   if(!d.supplier)return toast('Pilih distributor dulu','warn');
   if(!items.length)return toast('Isi minimal 1 obat','warn');
   if(items.some(x=>!x.satuan))return toast('Lengkapi satuan & isi kemasan','warn');
+  // Ingat kandungan tiap obat agar otomatis terpanggil di SP berikutnya
+  items.forEach(x=>{if(x.nama&&x.kandungan&&x.kandungan.trim())D.kandungan[x.nama.toLowerCase()]=x.kandungan.trim()});
   let idx;
   if(d.i!==undefined){Object.assign(D.sp[d.i],{tgl:d.tgl,supplier:d.supplier,jenis:d.jenis,items});idx=d.i;log('Ubah SP '+D.sp[idx].no)}
   else{D.sp.unshift({no:spNo(d.tgl),tgl:d.tgl,supplier:d.supplier,jenis:d.jenis,items,status:'Dipesan',dibuat:new Date().toISOString()});idx=0;log('Buat SP '+D.sp[0].no)}
