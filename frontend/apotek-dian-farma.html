@@ -704,18 +704,23 @@ function spForm(i){
   SPD=s?{i,tgl:s.tgl,supplier:s.supplier,jenis:s.jenis||'Reguler',no:s.no,items:s.items.map(x=>({...x}))}:{tgl:today(),supplier:D.supplier[0]?.nama||'',jenis:'Reguler',no:'',items:[{nama:'',jumlah:1,satuan:''}]};
   spModal();
 }
+// Jenis SP yang wajib mencantumkan kandungan/zat aktif (standar nasional)
+function spPerluKandungan(j){return j==='Prekursor'||j==='Obat-Obat Tertentu'||j==='Psikotropika'||j==='Narkotika'}
+function spLabelKandungan(j){return j==='Prekursor'?'Isi Kandungan Prekursor':j==='Obat-Obat Tertentu'?'Kandungan / Zat Aktif':'Zat Berkhasiat / Kandungan'}
 function spModal(){
   const d=SPD,sup=D.supplier.find(x=>x.nama===d.supplier);
+  const kan=spPerluKandungan(d.jenis),kanLbl=spLabelKandungan(d.jenis);
   openModal(d.i!==undefined?'Ubah Surat Pesanan':'Buat Surat Pesanan',`
    <datalist id="dl_obat">${D.obat.map(o=>`<option value="${esc(o.nama)}">`).join('')}</datalist>
    <div class="fgrid" style="grid-template-columns:repeat(3,1fr)">
      <div class="fld"><label>Distributor</label><select class="sel" onchange="SPD.supplier=this.value;spModal()">${opt(D.supplier.map(s=>s.nama),d.supplier)}</select></div>
      <div class="fld"><label>Tanggal</label><input class="inp" type="date" value="${d.tgl}" onchange="SPD.tgl=this.value"></div>
-     <div class="fld"><label>Jenis SP</label><select class="sel" onchange="SPD.jenis=this.value">${opt(['Reguler','Prekursor','Obat-Obat Tertentu','Psikotropika','Narkotika'],d.jenis)}</select></div>
+     <div class="fld"><label>Jenis SP</label><select class="sel" onchange="SPD.jenis=this.value;spModal()">${opt(['Reguler','Prekursor','Obat-Obat Tertentu','Psikotropika','Narkotika'],d.jenis)}</select></div>
    </div>
    <div class="muted" style="margin:6px 0 12px;font-size:12.5px">${sup?esc((sup.alamat||'-')+' · Telp '+(sup.telp||'-')):''}${d.no?' · No. '+esc(d.no):' · No. SP dibuat otomatis saat disimpan'}</div>
-   <div class="tw"><table><thead><tr><th style="width:34px">No</th><th>Nama Obat, Bentuk Sediaan &amp; Kekuatan</th><th style="width:90px">Jumlah</th><th style="width:170px">Satuan &amp; Isi Kemasan</th><th style="width:40px"></th></tr></thead><tbody>
-   ${d.items.map((x,k)=>`<tr><td>${k+1}</td><td><input class="inp" style="height:34px" list="dl_obat" value="${esc(x.nama)}" placeholder="ketik / pilih obat" onchange="spPick(${k},this.value)"></td><td><input class="inp num" style="height:34px" type="number" min="1" value="${x.jumlah}" oninput="SPD.items[${k}].jumlah=Math.max(1,+this.value||1);spTb(${k},this)"><small class="muted" id="tb${k}">${terbilang(x.jumlah)}</small></td><td><input class="inp" style="height:34px" value="${esc(x.satuan)}" placeholder="BOX (100 tablet)" id="sat${k}" onchange="SPD.items[${k}].satuan=this.value"></td><td><button class="ib del" onclick="SPD.items.splice(${k},1);if(!SPD.items.length)SPD.items.push({nama:'',jumlah:1,satuan:''});spModal()">${ic('x')}</button></td></tr>`).join('')}
+   ${kan?`<div class="alert alert-blue" style="margin-bottom:10px;font-size:12px">Jenis <b>${esc(d.jenis)}</b> wajib mencantumkan <b>${esc(kanLbl.toLowerCase())}</b> tiap item sesuai standar nasional.</div>`:''}
+   <div class="tw"><table><thead><tr><th style="width:34px">No</th><th>Nama Obat, Bentuk Sediaan &amp; Kekuatan</th>${kan?`<th style="width:160px">${kanLbl}</th>`:''}<th style="width:90px">Jumlah</th><th style="width:170px">Satuan &amp; Isi Kemasan</th><th style="width:40px"></th></tr></thead><tbody>
+   ${d.items.map((x,k)=>`<tr><td>${k+1}</td><td><input class="inp" style="height:34px" list="dl_obat" value="${esc(x.nama)}" placeholder="ketik / pilih obat" onchange="spPick(${k},this.value)"></td>${kan?`<td><input class="inp" style="height:34px" value="${esc(x.kandungan||'')}" placeholder="cth: Pseudoefedrin HCl 30 mg" onchange="SPD.items[${k}].kandungan=this.value"></td>`:''}<td><input class="inp num" style="height:34px" type="number" min="1" value="${x.jumlah}" oninput="SPD.items[${k}].jumlah=Math.max(1,+this.value||1);spTb(${k},this)"><small class="muted" id="tb${k}">${terbilang(x.jumlah)}</small></td><td><input class="inp" style="height:34px" value="${esc(x.satuan)}" placeholder="BOX (100 tablet)" id="sat${k}" onchange="SPD.items[${k}].satuan=this.value"></td><td><button class="ib del" onclick="SPD.items.splice(${k},1);if(!SPD.items.length)SPD.items.push({nama:'',jumlah:1,satuan:''});spModal()">${ic('x')}</button></td></tr>`).join('')}
    </tbody></table></div>
    <button class="btn btn-o btn-sm" style="margin-top:10px" onclick="SPD.items.push({nama:'',jumlah:1,satuan:''});spModal()">${ic('plus')}Tambah baris</button>`,
    `<button class="btn btn-g" onclick="closeModal()">Batal</button><button class="btn btn-o" onclick="spSave(false)">${ic('save')}Simpan</button><button class="btn btn-p" onclick="spSave(true)">${ic('print')}Simpan &amp; Cetak</button>`,820);
@@ -764,6 +769,7 @@ function spPaperHint(){const p=printerBy($('#pp_p').value),k=PAPER[$('#pp_k').va
 function printSP(i){
   const s=D.sp[i],c=D.config,sup=D.supplier.find(x=>x.nama===s.supplier)||{alamat:'-',telp:'-'},now=new Date();
   const pr=printerBy(c.spPrinter)||{jenis:'Inkjet / Laser'},dm=pr.jenis==='Dot Matrix',pp=PAPER[c.spKertas]||PAPER['half-a4'];
+  const kan=spPerluKandungan(s.jenis),kanLbl=spLabelKandungan(s.jenis);
   const w=window.open('','_blank');if(!w)return toast('Pop-up diblokir browser — izinkan pop-up untuk mencetak','warn');
   const row=(k,v,b=true)=>`<tr><td style="width:${k.length>9?'30mm':'19mm'}">${k}</td><td>: ${b?'<b>':''}${esc(v)}${b?'</b>':''}</td></tr>`;
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(s.no)}</title><style>
@@ -792,8 +798,8 @@ function printSP(i){
   <table class="kv">${row('Nama',c.apoteker)}${row('Jabatan','Apoteker Penanggung Jawab')}</table>
   <div class="gap"></div><div>Mengajukan pesanan Obat kepada :</div>
   <table class="kv">${row('Distributor',s.supplier)}${row('Alamat',sup.alamat||'-')}${row('Telp',sup.telp||'-')}</table>
-  <table class="it"><thead><tr><th style="width:50%">Nama Obat, Bentuk Sediaan dan Kekuatan/Potensi</th><th>Jumlah <i style="font-weight:normal">(angka dan huruf)</i></th><th>Satuan &amp; Isi Kemasan</th></tr></thead>
-  <tbody>${s.items.map((x,k)=>`<tr><td>${k+1}. ${esc(x.nama.toUpperCase())}</td><td>${x.jumlah} (${terbilang(x.jumlah)})</td><td>${esc(x.satuan.toUpperCase())}</td></tr>`).join('')}</tbody></table>
+  <table class="it"><thead><tr><th style="width:${kan?'38%':'50%'}">Nama Obat, Bentuk Sediaan dan Kekuatan/Potensi</th>${kan?`<th style="width:26%">${kanLbl}</th>`:''}<th>Jumlah <i style="font-weight:normal">(angka dan huruf)</i></th><th>Satuan &amp; Isi Kemasan</th></tr></thead>
+  <tbody>${s.items.map((x,k)=>`<tr><td>${k+1}. ${esc(x.nama.toUpperCase())}</td>${kan?`<td>${esc((x.kandungan||'-').toUpperCase())}</td>`:''}<td>${x.jumlah} (${terbilang(x.jumlah)})</td><td>${esc(x.satuan.toUpperCase())}</td></tr>`).join('')}</tbody></table>
   <div>Produk tersebut akan digunakan untuk memenuhi kebutuhan:</div>
   <table class="kv">${row('Nama Sarana',c.sarana)}${row('Alamat Sarana',c.alamatSarana)}${c.nib?row('NIB Sarana',c.nib):''}</table>
   <div class="foot">
