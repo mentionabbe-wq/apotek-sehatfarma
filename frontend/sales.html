@@ -64,6 +64,7 @@ h2{font-size:17px;margin:16px 0 10px}
 .opt2{grid-template-columns:repeat(2,1fr)}
 .sum{display:flex;justify-content:space-between;padding:5px 0;color:var(--ink2)}.sum.t{font-size:17px;color:var(--ink);font-weight:800;border-top:1px dashed var(--line);margin-top:6px;padding-top:10px}
 .empty{padding:34px 14px;text-align:center;color:var(--ink3)}
+.pgn{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0}.pgn span{text-align:center;font-weight:700;font-size:13.5px}.pgn small{display:block;font-weight:500;color:var(--ink3);font-size:11.5px}.btn:disabled{opacity:.4}
 .toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#16233f;color:#fff;padding:11px 18px;border-radius:12px;font-weight:600;z-index:60;max-width:90%;text-align:center;opacity:0;transition:.2s;pointer-events:none}
 .toast.show{opacity:1}
 .login{max-width:400px;margin:40px auto;padding:26px 22px}
@@ -101,6 +102,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const rp=n=>'Rp '+Math.round(+n||0).toLocaleString('id-ID');
 const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const ST={baru:['Menunggu diproses','b-amber'],diproses:['Diproses','b-blue'],dikirim:['Dikirim','b-blue'],siap:['Siap diambil','b-blue'],selesai:['Selesai','b-green'],dibatalkan:['Dibatalkan','b-red']};
+// Daftar obat & pelanggan dibagi per halaman (10) agar ringan di HP
+const PER=10;let PGP=1,PGC=1;
+function pageOf(arr,p){const hal=Math.max(1,Math.ceil(arr.length/PER));p=Math.min(Math.max(1,p),hal);return {rows:arr.slice((p-1)*PER,p*PER),p,hal,n:arr.length}}
+function navHtml(g,fn){if(g.hal<=1)return g.n>PER/2?`<div class="muted" style="text-align:center;font-size:12.5px;margin:10px 0">${g.n} data</div>`:'';
+  return `<div class="pgn"><button class="btn btn-o btn-sm" ${g.p<=1?'disabled':''} onclick="${fn}(${g.p-1})">‹ Sebelumnya</button><span>Hal ${g.p} / ${g.hal}<small>${g.n} data</small></span><button class="btn btn-o btn-sm" ${g.p>=g.hal?'disabled':''} onclick="${fn}(${g.p+1})">Berikutnya ›</button></div>`}
+function keAtas(el){const r=el.getBoundingClientRect();if(r.top<70)scrollTo({top:r.top+scrollY-70,behavior:'smooth'})}
 let TOKEN=localStorage.getItem(KEY)||'',DATA=null,PEL=null,PROD=[],CART={},VIEW='login',Q='',QP='',BAYAR='',KIRIM='ambil',ALAMAT='',CATATAN='',HIST=[],LAST=null,BUSY=false;
 
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2600)}
@@ -138,21 +145,21 @@ function render(){
     <div class="fld"><label>PIN (6 angka)</label><input class="inp pin" id="lgPin" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password" placeholder="••••••" onkeydown="if(event.key==='Enter')masuk()"></div>
     <button class="btn btn-p w100" id="lgBtn" onclick="masuk()">Masuk</button>
     <p class="muted" style="font-size:12px;margin-top:14px;text-align:center">Belum punya PIN? Minta ke admin apotek (Master Data → Salesman).</p></div>`;return}
-  if(VIEW==='pel'){bar('');const q=QP.trim().toLowerCase(),L=DATA.pelanggan.filter(p=>!q||(p.nama+' '+p.telp+' '+p.alamat).toLowerCase().includes(q));
+  if(VIEW==='pel'){bar('');
     a.innerHTML=`<h2>1. Pilih Pelanggan</h2>
     <div class="srch">${ic('search')}<input class="inp" id="qp" placeholder="Cari nama / HP / alamat pelanggan…" value="${esc(QP)}" oninput="QP=this.value;cariPel()"></div>
     <button class="btn btn-o w100" style="margin-bottom:12px" onclick="formBaru()">${ic('plus')}Pelanggan baru</button>
-    <div class="card list" id="pelList">${pelRows(L)}</div>`;return}
+    <div id="pelWrap">${pelBlock()}</div>`;return}
   if(VIEW==='baru'){bar('');a.innerHTML=`<h2><button onclick="VIEW='pel';render()" style="vertical-align:middle">${ic('back')}</button> Pelanggan Baru</h2>
     <div class="card" style="padding:16px"><div class="fld"><label>Nama pelanggan / outlet *</label><input class="inp" id="nbNama" placeholder="mis. Apotek Sehat Jaya"></div>
     <div class="fld"><label>Nomor HP</label><input class="inp" id="nbTelp" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx"></div>
     <div class="fld"><label>Alamat</label><textarea class="inp" id="nbAlamat" rows="2" placeholder="Alamat lengkap"></textarea></div>
     <p class="muted" style="font-size:12px;margin-bottom:12px">Pelanggan baru memakai harga normal dan dibayar tunai/transfer. Admin akan menambahkannya ke data pelanggan saat pesanan diproses.</p>
     <button class="btn btn-p w100" onclick="simpanBaru()">Lanjut pilih obat</button></div>`;return}
-  if(VIEW==='order'){const q=Q.trim().toLowerCase(),L=PROD.filter(p=>!q||(p.nama+' '+p.kategori).toLowerCase().includes(q));
+  if(VIEW==='order'){
     a.innerHTML=`${pelBar()}<h2>2. Pilih Obat</h2>
     <div class="srch">${ic('search')}<input class="inp" id="q" placeholder="Cari nama obat…" value="${esc(Q)}" oninput="Q=this.value;cariObat()"></div>
-    <div class="card list" id="prodList">${prodRows(L)}</div>`;
+    <div id="prodWrap">${prodBlock()}</div>`;
     barOrder();return}
   if(VIEW==='checkout'){const t=totals(),pel=PEL.baru?null:PEL,bolehTempo=!!(pel&&pel.tempo),sisa=pel&&pel.limit?Math.max(0,pel.limit-pel.hutang-(pel.pending||0)):null;
     if(!BAYAR)BAYAR='tunai';if(BAYAR==='tempo'&&!bolehTempo)BAYAR='tunai';
@@ -184,7 +191,10 @@ function render(){
 }
 function pelRows(L){return L.map(p=>`<div class="it pel" onclick="pilihPel(${DATA.pelanggan.indexOf(p)})"><div class="av">${esc(p.nama.trim()[0]||'?').toUpperCase()}</div><div class="n"><b>${esc(p.nama)}</b><small>${esc(p.telp||'-')}${p.alamat?' · '+esc(p.alamat):''}</small>
   <div class="meta">${p.khusus?'<span class="badge b-blue">Harga khusus</span>':p.diskon?`<span class="badge b-blue">${esc(p.kategori)} · diskon ${p.diskon}%</span>`:`<span class="badge b-gray">${esc(p.kategori)}</span>`}${p.tempo?`<span class="badge b-green">Tempo ${p.termin} hr</span>`:''}${p.hutang?`<span class="badge ${p.lewat?'b-red':'b-amber'}">Hutang ${rp(p.hutang)}</span>`:''}</div></div></div>`).join('')||'<div class="empty">Pelanggan tidak ditemukan</div>'}
-function cariPel(){const q=QP.trim().toLowerCase();$('#pelList').innerHTML=pelRows(DATA.pelanggan.filter(p=>!q||(p.nama+' '+p.telp+' '+p.alamat).toLowerCase().includes(q)))}
+function filtPel(){const q=QP.trim().toLowerCase();return DATA.pelanggan.filter(p=>!q||(p.nama+' '+p.telp+' '+p.alamat).toLowerCase().includes(q))}
+function pelBlock(){const g=pageOf(filtPel(),PGC);PGC=g.p;return `<div class="card list" id="pelList">${pelRows(g.rows)}</div>${navHtml(g,'goPel')}`}
+function goPel(p){PGC=p;const w=$('#pelWrap');w.innerHTML=pelBlock();keAtas(w)}
+function cariPel(){PGC=1;$('#pelWrap').innerHTML=pelBlock()}
 function pelBar(){const p=PEL;return `<div class="card selpel"><div class="av">${esc((p.nama.trim()[0]||'?').toUpperCase())}</div><div class="it" style="padding:0;border:none;flex:1;min-width:0"><div class="n"><b>${esc(p.nama)}</b><small>${p.baru?'Pelanggan baru':esc(p.kategori)+(p.diskon&&!p.khusus?' · diskon '+p.diskon+'%':'')+(p.khusus?' · harga khusus':'')}</small></div></div><button class="btn btn-o btn-sm" onclick="gantiPel()">Ganti</button></div>`}
 function stepper(c){const k=keyOf(c.id,c.isi);return `<div class="step"><button onclick="ubah('${k}',-1)">−</button><input type="number" inputmode="numeric" value="${c.qty}" onchange="setQty('${k}',this.value)"><button onclick="ubah('${k}',1)">+</button></div>`}
 function prodRows(L){return L.map(p=>{const isi=+(document.getElementById('u'+p.id)?.value)||(CART[keyOf(p.id,p.besar?p.besar.isi:1)]&&p.besar?p.besar.isi:1);
@@ -192,7 +202,10 @@ function prodRows(L){return L.map(p=>{const isi=+(document.getElementById('u'+p.
   return `<div class="it" id="row${p.id}"><div class="n"><b>${esc(p.nama)}</b><small><span class="price">${rp(harga)}</span> / ${esc(unit)} · stok ${max>0?max+' '+esc(unit):'<span style="color:var(--red)">habis</span>'}</small>
     ${p.besar?`<div style="margin-top:6px"><select class="unit" id="u${p.id}" onchange="gantiUnit(${p.id})"><option value="1" ${isi===1?'selected':''}>${esc(p.satuan)} · ${rp(p.harga)}</option><option value="${p.besar.isi}" ${isi>1?'selected':''}>${esc(p.besar.nama)} (${p.besar.isi}) · ${rp(p.besar.harga)}</option></select></div>`:''}</div>
     ${c&&c.qty?stepper(c):`<button class="addb" ${max>0?'':'disabled style="opacity:.4"'} onclick="tambah(${p.id})">${ic('plus')}</button>`}</div>`}).join('')||'<div class="empty">Obat tidak ditemukan</div>'}
-function cariObat(){const q=Q.trim().toLowerCase();$('#prodList').innerHTML=prodRows(PROD.filter(p=>!q||(p.nama+' '+p.kategori).toLowerCase().includes(q)))}
+function filtProd(){const q=Q.trim().toLowerCase();return PROD.filter(p=>!q||(p.nama+' '+p.kategori).toLowerCase().includes(q))}
+function prodBlock(){const g=pageOf(filtProd(),PGP);PGP=g.p;return `<div class="card list" id="prodList">${prodRows(g.rows)}</div>${navHtml(g,'goProd')}`}
+function goProd(p){PGP=p;const w=$('#prodWrap');w.innerHTML=prodBlock();keAtas(w)}
+function cariObat(){PGP=1;$('#prodWrap').innerHTML=prodBlock()}
 function barOrder(){const t=totals();bar(`<div class="s"><small>${t.n?t.n+' obat dipilih':'Belum ada obat'}${t.dis?' · diskon '+t.pct+'%':''}</small><b>${rp(t.total)}</b></div><button class="btn btn-p" onclick="lanjut()" ${t.n?'':'disabled'}>${ic('bag')}Lanjut</button>`)}
 function refreshRow(id){const p=PROD.find(x=>x.id==id),r=$('#row'+id);if(p&&r){const tmp=document.createElement('div');tmp.innerHTML=prodRows([p]);r.replaceWith(tmp.firstElementChild)}barOrder()}
 
@@ -203,14 +216,14 @@ async function masuk(){const telp=$('#lgTelp').value.trim(),pin=$('#lgPin').valu
   try{const j=await api('/api/sales/masuk',{method:'POST',body:{telp,pin},login:true});TOKEN=j.token;localStorage.setItem(KEY,TOKEN);await muat();VIEW='pel';render();toast('Selamat datang, '+j.nama)}
   catch(err){e.innerHTML=`<div class="note err">${esc(err.message)}</div>`;$('#lgBtn').disabled=false}}
 async function pilihPel(i){const p=DATA.pelanggan[i];if(!p)return;await setPel(p)}
-async function setPel(p){const ganti=!PEL||PEL.nama!==p.nama;PEL=p;if(ganti){CART={};BAYAR='';KIRIM='ambil';CATATAN=''}ALAMAT=p.alamat||'';Q='';
+async function setPel(p){const ganti=!PEL||PEL.nama!==p.nama;PEL=p;if(ganti){CART={};BAYAR='';KIRIM='ambil';CATATAN=''}ALAMAT=p.alamat||'';Q='';PGP=1;
   try{await muatProduk()}catch(e){return toast(e.message)}VIEW='order';render();window.scrollTo(0,0)}
 function formBaru(){VIEW='baru';render();setTimeout(()=>$('#nbNama').focus(),50)}
 function simpanBaru(){const nama=$('#nbNama').value.trim(),telp=$('#nbTelp').value.trim(),alamat=$('#nbAlamat').value.trim();
   if(nama.length<2)return toast('Nama pelanggan wajib diisi');
   if(DATA.pelanggan.some(p=>p.nama.toLowerCase()===nama.toLowerCase()))return toast('Nama sudah terdaftar — pilih dari daftar');
   setPel({baru:true,nama,telp,alamat,diskon:0,kategori:'Umum',tempo:false})}
-function gantiPel(){if(cartList().length&&!confirm('Ganti pelanggan? Obat yang sudah dipilih akan dihapus.'))return;VIEW='pel';QP='';render()}
+function gantiPel(){if(cartList().length&&!confirm('Ganti pelanggan? Obat yang sudah dipilih akan dihapus.'))return;VIEW='pel';QP='';PGC=1;render()}
 function gantiUnit(id){refreshRow(id)}
 function tambah(id){const p=PROD.find(x=>x.id==id);if(!p)return;const isi=+(document.getElementById('u'+id)?.value)||1,u=isi>1&&p.besar?p.besar:null;
   CART[keyOf(id,isi)]={id,nama:p.nama,isi,unit:u?u.nama:p.satuan,harga:u?u.harga:p.harga,qty:1,max:u?Math.floor(p.tersedia/u.isi):p.tersedia};refreshRow(id)}
