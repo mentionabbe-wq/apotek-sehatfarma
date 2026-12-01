@@ -842,19 +842,28 @@ PAGES.persediaan=()=>{
   }else if(t==='Stok Opname'){
     b=`<div class="card"><div class="card-h"><h3>Stok Opname</h3><div class="sp"></div><button class="btn btn-p" onclick="opnSave()">${ic('save')}Simpan Opname</button></div>
     <div style="margin-bottom:12px"><input class="inp" id="opnCari" style="max-width:340px" placeholder="Cari nama / kode obat…" value="${esc(OPNQ)}" oninput="opnFilter(this.value)"></div>
-    <div class="tw"><table><thead><tr><th>Nama Obat</th><th class="r">Stok Sistem</th><th class="r">Stok Fisik</th><th class="r">Selisih</th></tr></thead><tbody id="opnBody">${opnRows()}</tbody></table></div></div>`;
+    <div class="tw"><table><thead><tr><th>Nama Obat</th><th class="r">Stok Sistem</th><th class="r">Stok Fisik</th><th class="r">Selisih</th></tr></thead><tbody id="opnBody">${opnRows()}</tbody></table></div><div id="opnPager">${opnPager()}</div></div>`;
   }else{
     b=`<div class="card"><h3>Mutasi Stok</h3><div class="tw"><table><thead><tr><th>Tanggal</th><th>Obat</th><th>Jenis</th><th>Referensi</th><th class="r">Masuk</th><th class="r">Keluar</th></tr></thead><tbody>${D.mutasi.slice(0,200).map(x=>`<tr><td>${tgl(x.tgl)}</td><td>${esc(obatBy(x.id)?.nama||'-')}</td><td><span class="badge ${x.masuk?'b-green':'b-red'}">${x.jenis}</span></td><td>${esc(x.ref)}</td><td class="r num">${x.masuk||'-'}</td><td class="r num">${x.keluar||'-'}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Belum ada mutasi. Lakukan penjualan atau penerimaan barang untuk melihat mutasi.</td></tr>'}</tbody></table></div></div>`;
   }
   return head('Persediaan')+tabs('persediaan',['Stok Barang','Kartu Stok','Stok Opname','Mutasi Stok'])+b;
 };
+// Stok Opname ditampilkan per halaman (10 obat) agar ringan; isian stok fisik tetap tersimpan saat pindah halaman
+const OPN_PER=10;let OPNP=1;
+function opnList(){const q=OPNQ.trim().toLowerCase();return D.obat.filter(o=>!q||o.nama.toLowerCase().includes(q)||String(o.kode||o.barcode||'').toLowerCase().includes(q))}
+function opnPager(){const n=opnList().length,hal=Math.max(1,Math.ceil(n/OPN_PER)),isi=Object.values(OPN).filter(v=>v!=='').length;
+  if(OPNP>hal)OPNP=hal;
+  const b=(p,l,dis)=>`<button class="btn btn-o btn-sm" ${dis?'disabled style="opacity:.45"':''} onclick="opnGo(${p})">${l}</button>`;
+  return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">${b(1,'«',OPNP<=1)}${b(OPNP-1,'‹ Sebelumnya',OPNP<=1)}<span style="font-weight:600;padding:0 6px">Halaman ${OPNP} / ${hal}</span>${b(OPNP+1,'Berikutnya ›',OPNP>=hal)}${b(hal,'»',OPNP>=hal)}<div style="flex:1"></div><span class="muted" style="font-size:12.5px">${nf(n)} obat${isi?` · <b style="color:var(--pri)">${isi} sudah diisi</b>`:''}</span></div>`}
+function opnGo(p){OPNP=p;opnUpd()}
+function opnUpd(){const b=$('#opnBody'),g=$('#opnPager');if(b)b.innerHTML=opnRows();if(g)g.innerHTML=opnPager()}
 function opnRows(){
-  const q=OPNQ.trim().toLowerCase();
-  const list=D.obat.filter(o=>!q||o.nama.toLowerCase().includes(q)||String(o.kode||o.barcode||'').toLowerCase().includes(q));
-  if(!list.length)return `<tr><td colspan="4" class="empty">Tidak ada obat yang cocok dengan "${esc(OPNQ)}"</td></tr>`;
-  return list.map(o=>{const f=OPN[o.id];const s=f===undefined||f===''?'':(+f-o.stok);return `<tr><td>${esc(o.nama)}</td><td class="r num">${o.stok}</td><td class="r"><input class="qty" type="number" value="${f??''}" placeholder="${o.stok}" oninput="OPN[${o.id}]=this.value;this.closest('tr').lastElementChild.innerHTML=this.value===''?'':((+this.value-${o.stok})>0?'+':'')+(+this.value-${o.stok})"></td><td class="r num">${s===''?'':(s>0?'+':'')+s}</td></tr>`}).join('');
+  const all=opnList(),hal=Math.max(1,Math.ceil(all.length/OPN_PER));if(OPNP>hal)OPNP=hal;
+  const list=all.slice((OPNP-1)*OPN_PER,OPNP*OPN_PER);
+  if(!list.length)return `<tr><td colspan="4" class="empty">${OPNQ.trim()?`Tidak ada obat yang cocok dengan "${esc(OPNQ)}"`:'Belum ada data obat'}</td></tr>`;
+  return list.map(o=>{const f=OPN[o.id];const s=f===undefined||f===''?'':(+f-o.stok);return `<tr><td>${esc(o.nama)}</td><td class="r num">${o.stok}</td><td class="r"><input class="qty" type="number" value="${f??''}" placeholder="${o.stok}" oninput="OPN[${o.id}]=this.value;this.closest('tr').lastElementChild.innerHTML=this.value===''?'':((+this.value-${o.stok})>0?'+':'')+(+this.value-${o.stok});$('#opnPager').innerHTML=opnPager()"></td><td class="r num">${s===''?'':(s>0?'+':'')+s}</td></tr>`}).join('');
 }
-function opnFilter(v){OPNQ=v;const b=$('#opnBody');if(b)b.innerHTML=opnRows()}
+function opnFilter(v){OPNQ=v;OPNP=1;opnUpd()}
 function opnSave(){let n=0,nilai=0;Object.entries(OPN).forEach(([id,v])=>{if(v==='')return;const o=obatBy(id),d=+v-o.stok;if(!d)return;o.stok=+v;nilai+=d*(o.beli||0);addMutasi(+id,'Opname','OPN-'+today(),d>0?d:0,d<0?-d:0);n++});
   if(nilai)jurnal('Stok opname '+today(),nilai>0?[['121','Persediaan',nilai,0],['614','Selisih Persediaan',0,nilai]]:[['614','Selisih Persediaan',-nilai,0],['121','Persediaan',0,-nilai]]);OPN={};log('Stok opname: '+n+' item disesuaikan');save();render();toast(n?n+' item disesuaikan':'Tidak ada selisih')}
 
