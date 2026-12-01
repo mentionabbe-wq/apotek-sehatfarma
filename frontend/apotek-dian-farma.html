@@ -1311,12 +1311,27 @@ PAGES.laporan=()=>{
     <button class="btn btn-o" style="width:100%;margin-top:14px" onclick="download('laporan-${src}.csv',csv([['Tanggal','Total'],...daily(LAPP,'${src}').map(x=>[x.d,x.v])]),'text/csv')">${ic('down')}Export CSV</button><button class="btn btn-g" style="width:100%;margin-top:8px" onclick="print()">${ic('print')}Cetak</button></div></div>`}
   else if(t==='Persediaan')b=`<div class="card"><div class="card-h"><h3>Laporan Persediaan</h3><div class="sp"></div><b>Nilai total: ${rp(sumBy(D.obat,o=>o.stok*o.beli))}</b></div><div class="tw"><table><thead><tr><th>Obat</th><th>Kategori</th><th class="r">Stok</th><th class="r">Harga Beli</th><th class="r">Nilai</th><th>ED</th></tr></thead><tbody>${D.obat.map(o=>`<tr><td>${esc(o.nama)}</td><td>${o.kategori}</td><td class="r">${o.stok}</td><td class="r num">${nf(o.beli)}</td><td class="r num">${nf(o.stok*o.beli)}</td><td>${ed(o.ed)}</td></tr>`).join('')}</tbody></table></div></div>`;
   else if(t==='Keuntungan'){const s=stats(LAPP);b=`<div class="card" style="max-width:640px"><div class="card-h"><h3>Laporan Keuntungan</h3><div class="sp"></div>${per}</div><div class="bigrow"><span>Penjualan</span><b>${rp(s.jual)}</b></div><div class="bigrow"><span>PPN Keluaran</span><b>${rp(s.ppnK)}</b></div><div class="bigrow"><span>HPP</span><b>${rp(s.jual-s.ppnK-s.laba)}</b></div><div class="bigrow"><span>Laba Kotor</span><b style="color:var(--green)">${rp(s.laba)}</b></div><div class="bigrow"><span>Margin</span><b>${s.jual?(s.laba/(s.jual-s.ppnK)*100).toFixed(1):0}%</b></div></div>`}
+  else if(t==='Salesman'){const r=salesmanRep(LAPP);const totT=sumBy(r,x=>x.trx),totP=sumBy(r,x=>x.total),totK=sumBy(r,x=>x.kom);
+    b=`<div class="card"><div class="card-h"><h3>Kinerja Salesman</h3><div class="sp"></div>${per}</div>
+     <div class="tw"><table><thead><tr><th>#</th><th>Salesman</th><th class="r">Transaksi</th><th class="r">Total Penjualan</th><th class="r">Komisi %</th><th class="r">Komisi Diperoleh</th></tr></thead>
+     <tbody>${r.map((x,i)=>`<tr><td>${i+1}</td><td><b style="font-weight:600">${esc(x.nama)}</b></td><td class="r num">${nf(x.trx)}</td><td class="r num">${rp(x.total)}</td><td class="r">${x.komisi}%</td><td class="r num">${rp(x.kom)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Belum ada salesman. Tambahkan di Master Data → Salesman, lalu pilih salesman saat transaksi POS.</td></tr>'}</tbody>
+     ${r.length?`<tfoot><tr><th colspan="2">Total</th><th class="r num">${nf(totT)}</th><th class="r num">${rp(totP)}</th><th></th><th class="r num">${rp(totK)}</th></tr></tfoot>`:''}</table></div>
+     <button class="btn btn-o" style="margin-top:12px" onclick="lapSalesCSV()">${ic('down')}Export CSV</button></div>`}
   else{const top={};D.sales.forEach(x=>x.items.forEach(i=>{top[i.nama]=(top[i.nama]||0)+i.qty*(i.isi||1)}));const arr=Object.entries(top).sort((a,b)=>b[1]-a[1]);
     b=`<div class="card"><h3>Obat Terlaris (dari transaksi POS)</h3><div class="tw"><table><thead><tr><th>#</th><th>Obat</th><th class="r">Terjual (satuan kecil)</th></tr></thead><tbody>${arr.map(([n,q],i)=>`<tr><td>${i+1}</td><td>${esc(n)}</td><td class="r">${q}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Belum ada transaksi POS. Lakukan penjualan di menu Penjualan (POS).</td></tr>'}</tbody></table></div></div>`}
   if(t==='Riwayat Penjualan')b=rhHtml();
-  return head('Laporan')+tabs('laporan',['Riwayat Penjualan','Penjualan','Pembelian','Persediaan','Keuntungan','Custom'])+b;
+  return head('Laporan')+tabs('laporan',['Riwayat Penjualan','Penjualan','Pembelian','Persediaan','Keuntungan','Salesman','Custom'])+b;
 };
 AFTER.laporan=()=>{const r=$('#lapRow');if(r&&innerWidth<900)r.style.gridTemplateColumns='1fr'};
+
+/* --- Kinerja Salesman (Laporan) --- */
+function salesmanRep(n){
+  const L=D.sales.filter(s=>!s.rekap&&inP(s.tgl,n)&&s.salesman);
+  return D.salesman.map(sm=>{const ls=L.filter(s=>s.salesman===sm.nama);
+    return {nama:sm.nama,komisi:sm.komisi||0,trx:ls.length,total:sumBy(ls,s=>s.total),kom:sumBy(ls,s=>s.komisi||0)}
+  }).sort((a,b)=>b.total-a.total)}
+function lapSalesCSV(){const r=salesmanRep(LAPP);
+  download('kinerja-salesman.csv',csv([['Salesman','Transaksi','Total Penjualan','Komisi %','Komisi Diperoleh'],...r.map(x=>[x.nama,x.trx,x.total,x.komisi+'%',x.kom])]),'text/csv')}
 
 /* --- Riwayat Penjualan (Laporan) --- */
 let RH={from:dAgo(29),to:today(),q:'',mode:'transaksi',pel:'',obat:'',metode:''};
