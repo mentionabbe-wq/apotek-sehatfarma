@@ -59,6 +59,9 @@ const sign = p => crypto.createHmac('sha256', SECRET).update(p).digest('base64ur
 function makeToken(u) { const p = b64u(JSON.stringify({ u, exp: Date.now() + 12 * 3600e3 })); return p + '.' + sign(p); }
 // Token pelanggan toko (berbeda dari admin: berisi "c", bukan "u"); berlaku 30 hari
 function makeCustToken(telp, ver) { const p = b64u(JSON.stringify({ c: telp, v: ver, exp: Date.now() + 30 * 864e5 })); return p + '.' + sign(p); }
+// Token salesman (berisi "s" = id salesman); ganti PIN = semua token lama tidak berlaku
+const pinVer = pin => crypto.createHash('sha256').update('sl|' + String(pin)).digest('hex').slice(0, 12);
+function makeSalesToken(sm) { const p = b64u(JSON.stringify({ s: String(sm.id), v: pinVer(sm.pin), exp: Date.now() + 30 * 864e5 })); return p + '.' + sign(p); }
 function readToken(t) {
   if (!t || !t.includes('.')) return null;
   const [p, s] = t.split('.');
@@ -140,9 +143,9 @@ function hargaUntuk(d, o, isi, pel) {
   const b = Math.max(1, +(d.config && d.config.bulat) || 1);
   return Math.min(normal, Math.ceil(Math.round(o.beli * isi * (1 + m / 100)) / b) * b);
 }
-function produkList(d, pel) {
+function produkList(d, pel, semua) { // semua = true untuk salesman (termasuk obat yang tidak tampil di toko)
   const res = reserved();
-  return (d.obat || []).filter(o => o.online !== false).map(o => {
+  return (d.obat || []).filter(o => semua || o.online !== false).map(o => {
     const avail = Math.max(0, (o.stok || 0) - (res[o.id] || 0));
     return {
       id: o.id, nama: o.nama, kategori: o.kategori || 'Umum', satuan: o.satuan, harga: hargaUntuk(d, o, 1, pel),
@@ -228,7 +231,7 @@ function prosesServer(kode, opt) {
   const cur = getState();
   if (!cur.data) throw Object.assign(new Error('Data aplikasi belum ada'), { kode: 503 });
   const o = JSON.parse(row.data), D = JSON.parse(JSON.stringify(cur.data)), waktu = now();
-  const ini = { tgl: tglLokal(), waktu, salesman: str(opt.salesman, 80) || '', oleh: str(opt.oleh, 40) || 'admin' };
+  const ini = { tgl: tglLokal(), waktu, salesman: str(opt.salesman, 80) || o.salesman || '', oleh: str(opt.oleh, 40) || 'admin' };
   const r = PP.prosesPesanan(D, o, ini); // melempar error jika stok tidak cukup
   const rev = cur.rev + 1;
   // catatan perubahan dari server: aplikasi yang sedang terbuka memakainya untuk menerapkan ulang tanpa kehilangan input lokal
@@ -245,10 +248,28 @@ function prosesServer(kode, opt) {
   return { no: r.no, rev };
 }
 
-function newKode() {
+function newKode(prefix = 'DF') {
   const d = new Date(), A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let r = ''; for (const b of crypto.randomBytes(5)) r += A[b % A.length];
-  return 'DF' + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + r;
+  return prefix + String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + r;
+}
+/* ---------- Salesman (input pesanan lewat /sales) ---------- */
+function salesFromReq(req) {
+  const t = readToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+  if (!t || t.s == null) return null;
+  const d = getState().data, sm = d && (d.salesman || []).find(x => String(x.id) === t.s);
+  return sm && sm.pin && sm.aktif !== false && pinVer(sm.pin) === t.v ? sm : null;
+}
+const katDiskon = (d, pel) => { if (!pel || punyaMargin(pel)) return { kategori: pel ? pel.kategori || 'Umum' : null, diskon: 0 }; const k = (d.katpel || []).find(k => k.nama === pel.kategori); return { kategori: (k && k.nama) || pel.kategori || 'Umum', diskon: (k && +k.diskon) || 0 }; };
+const SALES_BAYAR = { tunai: 'Tunai', transfer: 'Transfer Bank', tempo: 'Tempo' };
+// Total pesanan tempo dari salesman yang belum diproses, per pelanggan (ikut dihitung ke limit kredit)
+function tempoPending() {
+  const m = {};
+  for (const r of db.prepare("SELECT data FROM orders WHERE status='baru' AND kode LIKE 'SL%'").all()) {
+    const o = JSON.parse(r.data);
+    if (o.bayar === 'tempo' && o.pelanggan) m[o.pelanggan] = (m[o.pelanggan] || 0) + (+o.total || 0);
+  }
+  return m;
 }
 function publicOrder(row) {
   const o = JSON.parse(row.data);
@@ -421,6 +442,87 @@ async function api(req, res, url) {
     return send(res, 200, { success: true });
   }
 
+  /* ===== Salesman: input pesanan untuk pelanggan (halaman /sales) ===== */
+  if (p === '/api/sales/masuk' && m === 'POST') {
+    if (rateLimited(ip, 'smasuk', 10, 600e3)) return fail(res, 429, 'Terlalu banyak percobaan, tunggu 10 menit');
+    const b = await readBody(req, 4e3), d = getState().data, t = normTelp(b.telp);
+    const sm = d && t.length >= 9 ? (d.salesman || []).find(x => x.aktif !== false && normTelp(x.telp) === t) : null;
+    if (!pinCocok(sm, b.pin)) return fail(res, 401, 'Nomor HP atau PIN salah');
+    return send(res, 200, { success: true, token: makeSalesToken(sm), nama: sm.nama });
+  }
+  if (p.startsWith('/api/sales/')) {
+    const sm = salesFromReq(req);
+    if (!sm) return fail(res, 401, 'Silakan masuk lagi');
+    const d = getState().data;
+    if (p === '/api/sales/data' && m === 'GET') {
+      const c = d.config || {}, pend = tempoPending();
+      const pelanggan = (d.pelanggan || []).filter(x => x.nama !== 'Pelanggan Umum').map(x => {
+        const tg = tagihanFor(d, x), kd = katDiskon(d, x);
+        return { nama: x.nama, telp: x.telp || '', alamat: x.alamat && x.alamat !== '-' ? x.alamat : '', kategori: kd.kategori, diskon: kd.diskon, khusus: punyaMargin(x),
+          tempo: !!x.tempo, termin: +x.termin || 30, limit: +x.limit || 0, hutang: tg.total, lewat: tg.lewat, pending: pend[x.nama] || 0 };
+      }).sort((a, b) => a.nama.localeCompare(b.nama));
+      return send(res, 200, { success: true, data: { salesman: { nama: sm.nama, komisi: +sm.komisi || 0 },
+        toko: { nama: c.nama, logo: c.logo || '', ppn: c.ppn || 0, alamat: c.alamat || '', telp: c.telp || '' }, pelanggan } });
+    }
+    if (p === '/api/sales/produk' && m === 'GET') {
+      const pel = (d.pelanggan || []).find(x => x.nama === url.searchParams.get('pel')) || null;
+      return send(res, 200, { success: true, items: produkList(d, pel, true) });
+    }
+    if (p === '/api/sales/pesanan' && m === 'GET') {
+      const items = db.prepare("SELECT kode,created_at,status,data FROM orders WHERE kode LIKE 'SL%' ORDER BY created_at DESC LIMIT 400").all()
+        .map(r => ({ r, o: JSON.parse(r.data) })).filter(x => x.o.salesman === sm.nama).slice(0, 60)
+        .map(({ r, o }) => ({ kode: r.kode, status: r.status, created_at: r.created_at, nama: o.nama, total: o.total, bayarLabel: o.bayarLabel,
+          items: o.items.map(i => i.qty + ' ' + i.unit + ' ' + i.nama), alasan: o.alasan || '', saleNo: o.saleNo || '' }));
+      return send(res, 200, { success: true, items });
+    }
+    if (p === '/api/sales/pesanan' && m === 'POST') {
+      if (rateLimited(ip, 'sorder', 40, 600e3)) return fail(res, 429, 'Terlalu banyak pesanan, tunggu sebentar');
+      const b = await readBody(req, 2e5);
+      // pelanggan terdaftar (dipilih dari daftar) atau pelanggan baru
+      let pel = null, nama, telp, alamat;
+      if (b.pelanggan) {
+        pel = (d.pelanggan || []).find(x => x.nama === b.pelanggan && x.nama !== 'Pelanggan Umum');
+        if (!pel) return fail(res, 400, 'Pelanggan tidak ditemukan, muat ulang halaman');
+        nama = pel.nama; telp = normTelp(pel.telp); alamat = str(b.alamat, 300) || (pel.alamat && pel.alamat !== '-' ? pel.alamat : '');
+      } else {
+        nama = str(b.nama, 80); telp = normTelp(b.telp); alamat = str(b.alamat, 300);
+        if (nama.length < 2) return fail(res, 400, 'Nama pelanggan wajib diisi');
+        if (telp && (telp.length < 9 || telp.length > 15)) return fail(res, 400, 'Nomor HP pelanggan tidak valid');
+        if ((d.pelanggan || []).some(x => x.nama.toLowerCase() === nama.toLowerCase())) return fail(res, 400, 'Nama pelanggan sudah terdaftar — pilih dari daftar pelanggan');
+      }
+      const kirim = b.kirim === 'antar' ? 'antar' : 'ambil', bayar = String(b.bayar || ''), catatan = str(b.catatan, 300);
+      if (!SALES_BAYAR[bayar]) return fail(res, 400, 'Pilih metode pembayaran');
+      if (bayar === 'tempo' && !(pel && pel.tempo)) return fail(res, 400, 'Pelanggan ini tidak boleh tempo — atur di Master Data → Pelanggan');
+      if (kirim === 'antar' && alamat.length < 5) return fail(res, 400, 'Alamat pengiriman wajib diisi');
+      if (!Array.isArray(b.items) || !b.items.length || b.items.length > 80) return fail(res, 400, 'Belum ada obat yang dipesan');
+      const prod = Object.fromEntries((d.obat || []).map(o => [String(o.id), o]));
+      const res0 = reserved(), pakai = {}, items = [];
+      for (const it of b.items) {
+        const o = prod[String(it.id)];
+        if (!o) return fail(res, 400, 'Ada obat yang sudah tidak ada, muat ulang halaman');
+        const qty = Math.floor(+it.qty);
+        if (!(qty >= 1 && qty <= 9999)) return fail(res, 400, 'Jumlah tidak valid');
+        const besar = punya2(o) && +it.isi === o.isi, isi = besar ? o.isi : 1, harga = hargaUntuk(d, o, isi, pel);
+        pakai[o.id] = (pakai[o.id] || 0) + qty * isi;
+        if (pakai[o.id] > (o.stok || 0) - (res0[o.id] || 0)) return fail(res, 400, `Stok ${o.nama} tidak cukup`);
+        items.push({ id: o.id, nama: o.nama, isi, unit: besar ? o.satuanBesar : o.satuan, qty, harga, sub: qty * harga, resep: !!o.resep });
+      }
+      const subtotal = items.reduce((s, i) => s + i.sub, 0), kd = katDiskon(d, pel), diskonPct = kd.diskon, diskon = Math.round(subtotal * diskonPct / 100), total = subtotal - diskon;
+      if (bayar === 'tempo' && +pel.limit > 0) {
+        const hut = tagihanFor(d, pel).total + (tempoPending()[pel.nama] || 0); // hutang + pesanan tempo yang belum diproses
+        if (hut + total > +pel.limit) return fail(res, 400, `Melebihi limit kredit ${pel.nama} (sisa limit Rp ${Math.max(0, pel.limit - hut).toLocaleString('id-ID')})`);
+      }
+      let kode; do { kode = newKode('SL'); } while (db.prepare('SELECT 1 FROM orders WHERE kode=?').get(kode));
+      const order = { kode, sumber: 'salesman', salesman: sm.nama, pelanggan: pel ? pel.nama : null, nama, telp, alamat, kirim, bayar, bayarLabel: SALES_BAYAR[bayar], catatan, items,
+        subtotal, diskonPct, kategori: kd.kategori, diskon, ongkir: 0, total, ppn: (d.config && d.config.ppn) || 0, termin: pel ? +pel.termin || 30 : 30,
+        riwayat: [{ t: now(), status: 'baru', ket: 'Dibuat oleh salesman ' + sm.nama, oleh: sm.nama }] };
+      db.prepare('INSERT INTO orders (kode,created_at,updated_at,status,telp,data,resep,bukti) VALUES (?,?,?,?,?,?,?,?)')
+        .run(kode, now(), now(), 'baru', telp || '', JSON.stringify(order), null, null);
+      return send(res, 201, { success: true, data: { kode, total } });
+    }
+    return fail(res, 404, 'Endpoint tidak ditemukan');
+  }
+
   /* ===== Login admin ===== */
   if (p === '/api/auth/login' && m === 'POST') {
     if (rateLimited(ip, 'login', 10, 600e3)) return fail(res, 429, 'Terlalu banyak percobaan login, tunggu 10 menit');
@@ -520,6 +622,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel === '/toko' || rel === '/toko/') rel = '/toko.html';
+  if (rel === '/sales' || rel === '/sales/') rel = '/sales.html';
   if (rel === '/' || rel === '/admin' || rel === '/admin/' || rel === '/index.html') rel = '/apotek-dian-farma.html';
   const file = path.resolve(FRONT, '.' + rel);
   if (!file.startsWith(FRONT + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }

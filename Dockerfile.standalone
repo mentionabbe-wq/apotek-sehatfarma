@@ -11,7 +11,7 @@ FROM node:24-slim
 
 WORKDIR /app
 COPY server/server.js server/import-lama.js server/package.json ./server/
-COPY frontend/apotek-dian-farma.html frontend/toko.html frontend/proses-pesanan.js ./frontend/
+COPY frontend/apotek-dian-farma.html frontend/toko.html frontend/sales.html frontend/proses-pesanan.js ./frontend/
 
 # Sama dengan instalasi CasaOS lama: PORT=3000, data di /app/data
 ENV PORT=3000 DB_DIR=/app/data FRONTEND_DIR=/app/frontend NODE_ENV=production
